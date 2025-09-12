@@ -30,25 +30,37 @@ class String2Emoji(object):
     def setFontColor(self, color):
         self.fontColor = color
 
+    def getSize(self, font, text):
+        # Pillow 11対応: textlength() と font.getbbox() を組み合わせ
+        # より正確な描画サイズを取得
+        # 幅は textlength() で取得（より正確）
+        width = int(font.getlength(text))
+        # 高さは getbbox() から計算、ただし実用的な範囲に制限
+        bbox = font.getbbox(text)
+        height = max(
+            bbox[3] - min(bbox[1], 0), font.size // 2
+        )  # 最小でもフォントサイズの半分
+        return width, height
+
     def cutEffectiveRange(self, text, wMax, hMax, size=0, stretch=True):
         if size == 0:
             if stretch:
-                wt, ht = self.getFont(hMax).getsize(text)
+                wt, _ = self.getSize(self.getFont(hMax), text)
                 if wt > wMax:
                     wMax = wt
                 hMax0 = hMax
-                while self.getFont(hMax0).getsize(text)[1] > hMax:
+                while self.getSize(self.getFont(hMax0), text)[1] > hMax:
                     hMax0 = hMax0 - 1
             else:
                 hMax0 = hMax
-                while self.getFont(hMax0).getsize(text)[0] > wMax:
+                while self.getSize(self.getFont(hMax0), text)[0] > wMax:
                     hMax0 = hMax0 - 1
-                while self.getFont(hMax0).getsize(text)[1] > hMax:
+                while self.getSize(self.getFont(hMax0), text)[1] > hMax:
                     hMax0 = hMax0 - 1
 
             for i in range(hMax0, hMax0 * 3):
                 font = self.getFont(i)
-                w, h = font.getsize(text)
+                w, h = self.getSize(font, text)
                 img = Image.new("RGBA", (w, h), self.backColor)
                 draw = ImageDraw.Draw(img)
                 draw.text((0, 0), text, fill=self.fontColor, font=font)
@@ -61,9 +73,14 @@ class String2Emoji(object):
                     (y1 >= hMax - 2) and (y1 <= hMax)
                 ):
                     return (i, x0, y0, x1, y1)
+
+            # フォールバック: 適切なサイズが見つからない場合
+            font = self.getFont(hMax0)
+            w, h = self.getSize(font, text)
+            return (hMax0, 0, 0, w, h)
         else:
             font = self.getFont(size)
-            w, h = font.getsize(text)
+            w, h = self.getSize(font, text)
             img = Image.new("RGBA", (w, h), self.backColor)
             draw = ImageDraw.Draw(img)
             draw.text((0, 0), text, fill=self.fontColor, font=font)
@@ -74,24 +91,40 @@ class String2Emoji(object):
             return (size, x0, y0, x1, y1)
 
     def stringOverBorderX(self, img, text, font, h):
-        for x in range(0, -255, -1):
+        # Pillow 11対応: 過度な負の値を避けるため範囲を制限
+        img_width = img.size[0] if hasattr(img, "size") else 128
+        max_negative = min(-img_width, -10)  # 画像幅または-10に制限
+
+        for x in range(0, max_negative, -1):
             limitFlag = 0
             for i in range(0, h - 1):
-                color = img.getpixel((-x, i))
-                if color != self.backColor:
-                    limitFlag = 1
+                try:
+                    color = img.getpixel((-x, i))
+                    if color != self.backColor:
+                        limitFlag = 1
+                except:
+                    break
             if limitFlag > 0:
                 return x
+        return 0
 
     def stringOverBorderY(self, img, text, font, w):
-        for y in range(0, -255, -1):
+        # Pillow 11対応: 過度な負の値を避けるため範囲を制限
+        img_height = img.size[1] if hasattr(img, "size") else 128
+        max_negative = min(-img_height, -10)  # 画像高さまたは-10に制限
+
+        for y in range(0, max_negative, -1):
             limitFlag = 0
             for i in range(0, w - 1, 2):
-                color = img.getpixel((i, -y))
-                if color != self.backColor:
-                    limitFlag = 1
+                try:
+                    color = img.getpixel((i, -y))
+                    if color != self.backColor:
+                        limitFlag = 1
+                except:
+                    break
             if limitFlag > 0:
                 return y
+        return 0
 
     def stringUnderBorderX(self, img, text, font, w, h):
         for cx in range(w - 1, 0, -1):
@@ -99,6 +132,7 @@ class String2Emoji(object):
                 color = img.getpixel((cx, cy))
                 if color != self.backColor:
                     return cx
+        return w - 1
 
     def stringUnderBorderY(self, img, text, font, h, w):
         for cy in range(h - 1, 0, -1):
@@ -106,6 +140,7 @@ class String2Emoji(object):
                 color = img.getpixel((cx, cy))
                 if color != self.backColor:
                     return cy
+        return h - 1
 
     def getEmoji(self, argMode=MODE_NOMAL, align="center", stretch="true"):
         self.mode = argMode
